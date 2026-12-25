@@ -168,6 +168,35 @@
       gap: 8px;
       margin-top: 12px;
     }
+
+    .tok-pill { cursor: pointer; }
+    .tok-bubble {
+      margin-top: 12px;
+      background: var(--canvas);
+      border: 1px solid var(--rule);
+      border-radius: 16px;
+      padding: 14px 16px;
+      font-size: 0.88rem;
+      display: none;
+    }
+    .tok-bubble.open { display: block; }
+    .tok-bubble .bubble-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .tok-bubble .bubble-close {
+      background: transparent;
+      border: 1px solid var(--rule);
+      border-radius: 999px;
+      padding: 2px 10px;
+      font-size: 0.78rem;
+      cursor: pointer;
+      color: var(--ink-muted);
+    }
+
     .tok-pill {
       display: inline-flex;
       align-items: center;
@@ -335,6 +364,7 @@
         </div>
         <textarea id="alarmJsonInput" rows="3" style="width:100%; margin-top:10px; padding:10px 14px; border-radius:14px; border:1px solid var(--rule); background:var(--canvas); color:var(--ink); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:0.82rem;" placeholder='Optional: paste a raw alarm JSON snippet (e.g., {"alarm_device":"HP-52_ZoneTemp","alarm_message":"The Zone Temp is too high!","alarm_priority":"150"})'></textarea>
         <div id="tokenResults" class="tokens"></div>
+        <div id="tokenBubble" class="tok-bubble" role="region" aria-live="polite"></div>
         <div id="alarmSummary" class="alarm-summary" style="display:none;"></div>
       </section>
 
@@ -527,11 +557,95 @@
       return str.replace(/\$([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
     }
 
+    const TOKEN_DETAILS = {
+      "ZN-T": {
+        meaning: "Zone / Room Temperature",
+        simple: "How warm or cool the room feels at the wall sensor.",
+        analogy: "Checking the classroom thermometer.",
+        triage: "Compare against the active cooling/heating setpoint and check for drafty placement."
+      },
+      "ZN-T1": {
+        meaning: "Zone / Room Temperature Sensor #1",
+        simple: "The first room temperature reading for this zone or unit.",
+        analogy: "Checking the first thermometer in the room.",
+        triage: "Confirm sensor location and whether averaging is used with other zone probes."
+      },
+      "ZN-T2": {
+        meaning: "Zone / Room Temperature Sensor #2",
+        simple: "A second room temperature reading for this zone or unit.",
+        analogy: "Checking a backup thermometer across the room.",
+        triage: "Compare against ZN-T1 for large offsets or failed/stale readings."
+      },
+      "OUTOFRANGEALARMEXT": {
+        meaning: "Niagara Out-of-Range Alarm Extension",
+        simple: "The number went too high or too low outside its allowed limits.",
+        analogy: "A thermometer crossing the red 'too hot/too cold' lines.",
+        triage: "Check sensor drift, coil valve position, and high/low limit setpoints before overriding."
+      },
+      "BOOLEANCHANGEOFSTATEALARMEXT": {
+        meaning: "Niagara Boolean Change-of-State Alarm Extension",
+        simple: "An on/off or normal/abnormal switch flipped to an alarm state.",
+        analogy: "A door or switch flipping from green to red.",
+        triage: "Check HOA switch position, proof switch (CT/DP), and starter interlocks."
+      },
+      "JCIN2NETWORK": {
+        meaning: "Johnson Controls N2 Trunk Driver",
+        simple: "The wire network talking to older JCI field controllers.",
+        analogy: "The hallway phone line for older controllers.",
+        triage: "Check N2 trunk polling, controller address, and device online status."
+      },
+      "BACNETNETWORK": {
+        meaning: "BACnet Network Driver",
+        simple: "The network driver reading BACnet MS/TP or IP controllers.",
+        analogy: "The translator reading modern building devices.",
+        triage: "Verify device comms, object type, and instance number."
+      },
+      "NIAGARANETWORK": {
+        meaning: "Tridium Niagara JACE / Supervisor Network",
+        simple: "Controller-to-controller or JACE-to-supervisor routing.",
+        analogy: "Mail moving between building offices.",
+        triage: "Check station routing, clock sync, and alarm recipient console."
+      }
+    };
+
+    function explainToken(part) {
+      const upper = part.toUpperCase();
+      if (TOKEN_DETAILS[upper]) return TOKEN_DETAILS[upper];
+      if (upper.startsWith("OUTOFRANGEALARMEX")) {
+        return {
+          ...TOKEN_DETAILS["OUTOFRANGEALARMEXT"],
+          note: "Looks truncated (missing trailing 'T' on AlarmExt)."
+        };
+      }
+      if (/^VAV[-_]?\d+$/i.test(part)) {
+        return {
+          meaning: "Variable Air Volume Terminal Box",
+          simple: "A small box in the ceiling that opens/closes to control airflow to one area.",
+          analogy: "A hallway vent flap for one room.",
+          triage: "Check damper position, airflow CFM vs. setpoint, and reheat valve state."
+        };
+      }
+      if (upper.endsWith("ALARMEXT")) {
+        return {
+          meaning: "Niagara Alarm Extension",
+          simple: "The alarm monitor attached to this point.",
+          analogy: "The tripwire watching one gauge.",
+          triage: "Open the point's alarm console to check limits, delays, and last normal time."
+        };
+      }
+      return {
+        meaning: part,
+        simple: "Part of the point path or controller hierarchy.",
+        analogy: "One street or apartment number in the address.",
+        triage: "Flag it with + Flag Alias if your site uses a custom name."
+      };
+    }
+
     function classifyToken(part) {
       const upper = part.toUpperCase();
       if (DRIVER_MAP[upper]) return { cls: "tok-site", role: DRIVER_MAP[upper] };
-      if (ALARM_EXT_MAP[upper] || upper.endsWith("ALARMEXT")) {
-        return { cls: "tok-bac", role: ALARM_EXT_MAP[upper] || "Niagara Alarm Extension" };
+      if (ALARM_EXT_MAP[upper] || upper.endsWith("ALARMEXT") || upper.startsWith("OUTOFRANGEALARMEX")) {
+        return { cls: "tok-bac", role: ALARM_EXT_MAP[upper] || "Alarm Extension" };
       }
       if (/^(AI|AO|AV|BI|BO|BV|MV|MSI|MSO|DI|DO)\d*$/.test(upper)) {
         return { cls: "tok-bac", role: "BACnet/IO Type" };
@@ -547,6 +661,24 @@
       }
       if (MOD_SET.has(upper)) return { cls: "tok-mod", role: "Modifier/Folder" };
       return { cls: "tok-unknown", role: "Segment" };
+    }
+
+    function openTokenBubble(part, role) {
+      const bubble = document.getElementById("tokenBubble");
+      const info = explainToken(part);
+      const useSimple = mode === "simple";
+      bubble.innerHTML = `
+        <div class="bubble-head">
+          <div><code>${part}</code> <span class="pill bacnet">${role}</span></div>
+          <button type="button" class="bubble-close" id="btnCloseBubble">Close</button>
+        </div>
+        <div style="font-weight:600; margin-bottom:4px;">${info.meaning}</div>
+        <div>${useSimple ? info.simple : info.triage}</div>
+        <div class="analogy" style="margin-top:8px;"><strong>Analogy:</strong> ${info.analogy}</div>
+        ${info.note ? `<div class="collision" style="margin-top:8px;"><strong>Note:</strong> ${info.note}</div>` : ""}
+      `;
+      bubble.classList.add("open");
+      document.getElementById("btnCloseBubble").addEventListener("click", () => bubble.classList.remove("open"));
     }
 
     let data = SEED_DATA;
@@ -716,12 +848,20 @@
         const parts = cleaned.split(/[\/]+/).filter(Boolean);
         let html = parts.map(part => {
           const info = classifyToken(part);
-          return `<span class="tok-pill ${info.cls}">${part} <span class="role">${info.role}</span></span>`;
+          return `<span class="tok-pill ${info.cls}" data-part="${part.replace(/"/g, '&quot;')}" data-role="${info.role.replace(/"/g, '&quot;')}" title="Click for details">${part} <span class="role">${info.role}</span></span>`;
         }).join("");
         if (recipientOrd) {
           html += `<span class="tok-pill tok-unknown">Recipient: ${unescapeNiagaraOrd(recipientOrd.trim())}</span>`;
         }
         container.innerHTML = html;
+        container.querySelectorAll(".tok-pill[data-part]").forEach(pill => {
+          pill.addEventListener("click", () => openTokenBubble(pill.dataset.part, pill.dataset.role));
+        });
+        const firstPoint = parts.find(p => /^(ZN|DAT|SAT|RAT|MAT|OAT|CHW|HW|CW)/i.test(p) || /ALARMEX/i.test(p));
+        if (firstPoint) {
+          const info = classifyToken(firstPoint);
+          openTokenBubble(firstPoint, info.role);
+        }
       } else {
         container.innerHTML = "";
       }
