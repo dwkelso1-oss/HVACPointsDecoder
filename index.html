@@ -134,7 +134,6 @@
           <input id="tagInput" type="text" value="" placeholder="Paste a Niagara ORD, alarm JSON, plain-text alarm, or point tag..." />
           <button class="btn btn-primary" id="btnDecode">Decode</button>
         </div>
-        <textarea id="alarmJsonInput" rows="3" style="width:100%; margin-top:10px; padding:10px 14px; border-radius:14px; border:1px solid var(--rule); background:var(--canvas); color:var(--ink); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:0.82rem;" placeholder='Optional: paste raw alarm JSON or fragment (e.g., {"alarm_device":"VAV-14","alarm_message":"NOHEAT","alarm_priority":"150","alarm_state":"offnormal"})'></textarea>
         <div class="chip-row"><button type="button" class="chip" id="btnClearDecoder">Clear</button></div>
         <div id="alarmInvestigationResult"></div>
         <div id="tokenResults" class="tokens"></div>
@@ -359,7 +358,10 @@
     }
 
     function decodeTag() {
-      const res = analyzeAlarm(document.getElementById("tagInput").value, document.getElementById("alarmJsonInput").value);
+      const rawMain = document.getElementById("tagInput").value;
+      const trimmedMain = rawMain.trim();
+      const looksLikeJson = trimmedMain.startsWith("{") || /"alarm_(ord|device|message|priority|state|ackstate)"/i.test(trimmedMain);
+      const res = analyzeAlarm(looksLikeJson ? "" : rawMain, looksLikeJson ? rawMain : "");
       renderInvestigation(res);
       const tokEl = document.getElementById("tokenResults");
       if (!res.rawOrdField.trim()) { tokEl.innerHTML = ""; return; }
@@ -413,7 +415,7 @@
     document.getElementById("tabTriage").addEventListener("click",()=>setTab("triage"));
     document.getElementById("btnDecode").addEventListener("click",decodeTag);
     document.getElementById("tagInput").addEventListener("keydown",e=>{if(e.key==="Enter")decodeTag();});
-    document.getElementById("btnClearDecoder").addEventListener("click",()=>{document.getElementById("tagInput").value="";document.getElementById("alarmJsonInput").value="";document.getElementById("alarmInvestigationResult").innerHTML="";document.getElementById("tokenResults").innerHTML="";});
+    document.getElementById("btnClearDecoder").addEventListener("click",()=>{document.getElementById("tagInput").value="";document.getElementById("alarmInvestigationResult").innerHTML="";document.getElementById("tokenResults").innerHTML="";});
     ["searchInput","systemFilter","bacnetFilter"].forEach(id=>document.getElementById(id).addEventListener(id==="searchInput"?"input":"change",()=>{if(activeTab==="dict")renderDict();else if(activeTab==="triage")renderTriage();else renderCards();}));
     const modal=document.getElementById("flagModal");
     document.getElementById("btnOpenFlag").addEventListener("click",()=>modal.classList.add("open"));
